@@ -908,6 +908,36 @@ class CriticWorker(Worker):
 
             if config.model.get("enable_gradient_checkpointing", False):
                 critic_module.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+
+            skill_residual_cfg = config.get("skill_residual", {})
+            if skill_residual_cfg.get("enabled", False):
+                from verl.workers.critic.skill_residual import SkillResidualValueWrapper
+
+                critic_module = SkillResidualValueWrapper(
+                    base_model=critic_module,
+                    num_skills=skill_residual_cfg.get("num_skills", 8),
+                    skill_dim=skill_residual_cfg.get("skill_dim", 32),
+                    hidden_dim=skill_residual_cfg.get("hidden_dim", 64),
+                    alpha=skill_residual_cfg.get("alpha", 0.1),
+                    correction_clip=skill_residual_cfg.get("correction_clip", 2.0),
+                )
+                critic_module.to(torch_dtype)
+                if self.rank == 0:
+                    print(f"Enabled skill residual critic: {skill_residual_cfg}")
+
+            hint_value_cfg = config.get("hint_value", {})
+            if hint_value_cfg.get("enabled", False):
+                from verl.workers.critic.hint_value import HintValueModelWrapper
+
+                critic_module = HintValueModelWrapper(
+                    base_model=critic_module,
+                    hidden_dim=hint_value_cfg.get("hidden_dim", 256),
+                    alpha=hint_value_cfg.get("alpha", 0.1),
+                    correction_clip=hint_value_cfg.get("correction_clip", 2.0),
+                )
+                critic_module.to(torch_dtype)
+                if self.rank == 0:
+                    print(f"Enabled hint-value critic: {hint_value_cfg}")
         
         if self._is_lora:
             print("Applying LoRA to critic module")

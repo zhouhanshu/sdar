@@ -13,6 +13,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import time
+
 import ray
 import gym
 import numpy as np
@@ -74,6 +76,9 @@ class WebshopWorker:
     def get_goals(self):
         """Get environment goals"""
         return self.env.server.goals
+
+    def ping(self):
+        return True
     
     def close(self):
         """Close the environment"""
@@ -114,14 +119,25 @@ class WebshopMultiProcessEnv(gym.Env):
 
         self._rng = np.random.RandomState(seed)
 
-        self._env_kwargs = env_kwargs if env_kwargs is not None else {'observation_mode': 'text', 'num_products': None}
+        self._env_kwargs = dict(env_kwargs) if env_kwargs is not None else {'observation_mode': 'text', 'num_products': None}
+        self.actor_init_batch_size = int(self._env_kwargs.pop("actor_init_batch_size", 16))
+        self.actor_init_sleep = float(self._env_kwargs.pop("actor_init_sleep", 0.2))
 
         # -------------------------- Ray actors setup --------------------------
         env_worker = ray.remote(**resources_per_worker)(WebshopWorker)
         self._workers = []
+        pending_ready = []
         for i in range(self.num_processes):
-            worker = env_worker.remote(seed + (i // self.group_n), self._env_kwargs)
+            worker = env_worker.remote(seed + (i // self.group_n), dict(self._env_kwargs))
             self._workers.append(worker)
+            pending_ready.append(worker.ping.remote())
+            if self.actor_init_batch_size > 0 and len(pending_ready) >= self.actor_init_batch_size:
+                ray.get(pending_ready)
+                pending_ready = []
+                if self.actor_init_sleep > 0:
+                    time.sleep(self.actor_init_sleep)
+        if pending_ready:
+            ray.get(pending_ready)
 
         # Get goals from the first worker
         goals_future = self._workers[0].get_goals.remote()

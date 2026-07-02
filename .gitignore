@@ -122,6 +122,11 @@ ENV/
 # local logs
 logs
 log
+mytest/logs/
+mytest/swanlog/
+mytest/hydra/
+mytest/eval_api/
+*.swanlab
 
 # nohup
 *.out
@@ -131,4 +136,3 @@ outputs
 data/
 .tmp
 *ports
-

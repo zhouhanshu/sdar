@@ -47,6 +47,8 @@ class SkillProvider:
         self.skill_mapping = load_skill_mapping(skills_dir)
         self.skill_contents = load_skill_content(skills_dir, self.skill_mapping)
         self.task_to_skill = self.skill_mapping["task_to_skill"]
+        self.task_type_to_id = {task_type: idx + 1 for idx, task_type in enumerate(self.task_to_skill.keys())}
+        self.unknown_task_id = 0
         # task_keywords: ordered dict of task_type -> list of keywords (all must match)
         self.task_keywords: Dict[str, List[str]] = self.skill_mapping.get("task_keywords", {})
 
@@ -72,15 +74,51 @@ class SkillProvider:
                 parts.append(self.skill_contents[mapped_name])
         return "\n\n".join(parts)
 
+    def get_task_type(self, gamefile: str) -> Optional[str]:
+        """Infer a task type from an ALFWorld gamefile path."""
+        for task_type in self.task_to_skill:
+            if task_type in gamefile:
+                return task_type
+        return None
+
+    def get_task_type_from_prompt(self, prompt_text: str) -> Optional[str]:
+        """Infer the first matching task type from prompt text."""
+        text_lower = prompt_text.lower()
+        for task_type, keywords in self.task_keywords.items():
+            if keywords and any(kw in text_lower for kw in keywords):
+                return task_type
+        return None
+
+    def get_task_type_from_data_source(self, data_source: str, prompt_text: str) -> Optional[str]:
+        """Infer a task type from data_source and prompt text."""
+        if data_source == "popqa":
+            return "entity_attribute_lookup"
+        if data_source in ("nq", "triviaqa"):
+            return "direct_retrieval"
+        if data_source == "hotpotqa":
+            return "multi_hop_reasoning"
+        text_lower = prompt_text.lower()
+        if "which" in text_lower and "or" in text_lower and "for" not in text_lower:
+            return "compare"
+        if data_source in ("2wikimultihopqa", "musique", "bamboogle"):
+            return "multi_hop_reasoning"
+        return self.get_task_type_from_prompt(prompt_text)
+
+    def get_task_id(self, task_type: Optional[str]) -> int:
+        """Return 0 for unknown/general, otherwise a stable positive task id."""
+        if task_type is None:
+            return self.unknown_task_id
+        return self.task_type_to_id.get(task_type, self.unknown_task_id)
+
+    @property
+    def num_task_ids(self) -> int:
+        return len(self.task_type_to_id) + 1
+
     def get_privileged_info(self, gamefile: str) -> str:
         """Return skills for a gamefile path (task type appears as substring)."""
         if self.skill_all:
             return self._all_skills_text
-        matched_task = None
-        for task_type in self.task_to_skill:
-            if task_type in gamefile:
-                matched_task = task_type
-                break
+        matched_task = self.get_task_type(gamefile)
         return self._get_skill_text(matched_task)
 
     def get_privileged_info_from_prompt(self, prompt_text: str) -> str:
@@ -122,19 +160,7 @@ class SkillProvider:
         if self.skill_all:
             return self._all_skills_text
 
-        task_type = None
-        if data_source == "popqa":
-            task_type = "entity_attribute_lookup"
-        elif data_source in ("nq", "triviaqa"):
-            task_type = "direct_retrieval"
-        elif data_source == "hotpotqa":
-            task_type = "multi_hop_reasoning"
-        else:
-            text_lower = prompt_text.lower()
-            if "which" in text_lower and "or" in text_lower and "for" not in text_lower:
-                task_type = "compare"
-            elif data_source in ("2wikimultihopqa", "musique", "bamboogle"):
-                task_type = "multi_hop_reasoning"
+        task_type = self.get_task_type_from_data_source(data_source, prompt_text)
 
         return self._get_skill_text(task_type)
 

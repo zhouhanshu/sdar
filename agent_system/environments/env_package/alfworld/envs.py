@@ -21,6 +21,7 @@ import numpy as np
 import torch
 import torchvision.transforms as T
 import ray
+import time
 
 from agent_system.environments.env_package.alfworld.alfworld.agents.environment import get_environment
 
@@ -75,6 +76,9 @@ class AlfworldWorker:
         obs, infos = self.env.reset()
         infos['observation_text'] = obs
         return obs, infos
+
+    def ping(self):
+        return True
     
     def getobs(self):
         """Get current observation image"""
@@ -97,13 +101,24 @@ class AlfworldEnvs(gym.Env):
         self.multi_modal = (env_type == 'AlfredThorEnv')
         self.num_processes = env_num * group_n
         self.group_n = group_n
+        self.actor_init_batch_size = int(env_kwargs.get("actor_init_batch_size", 32))
+        self.actor_init_sleep = float(env_kwargs.get("actor_init_sleep", 0.0))
 
         # Create Ray remote actors instead of processes
         env_worker = ray.remote(**resources_per_worker)(AlfworldWorker)
         self.workers = []
+        pending_ready = []
         for i in range(self.num_processes):
             worker = env_worker.remote(config, seed + (i // self.group_n), base_env)
             self.workers.append(worker)
+            pending_ready.append(worker.ping.remote())
+            if self.actor_init_batch_size > 0 and len(pending_ready) >= self.actor_init_batch_size:
+                ray.get(pending_ready)
+                pending_ready = []
+                if self.actor_init_sleep > 0:
+                    time.sleep(self.actor_init_sleep)
+        if pending_ready:
+            ray.get(pending_ready)
 
         self.prev_admissible_commands = [None for _ in range(self.num_processes)]
 
